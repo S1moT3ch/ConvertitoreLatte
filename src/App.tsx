@@ -50,16 +50,12 @@ import {
   parseDecimalInput,
   quintalsToLiters,
 } from './milkData';
-import {
-  filterEntriesByMonth,
-  getAvailableMilkTypes,
-  toMonthKey,
-} from './historyUtils';
+import { filterEntriesByMonth, getAvailableMilkTypes } from './historyUtils';
 import {
   type HistoryEntry,
   buildCsvContent,
   exportHistoryToPdf,
-  getMonthlyExportFilename,
+  getExportFilename,
   loadPersistedData,
   parseBackupJson,
   replaceHistoryInIDB,
@@ -69,6 +65,20 @@ import {
 } from './storage';
 import { InstallDialog } from './components/InstallDialog';
 import { HistoryPage } from './components/HistoryPage';
+import { SaveDataDialog } from './components/SaveDataDialog';
+
+type PendingExportAction =
+  | {
+      kind: 'single';
+      format: 'pdf' | 'csv';
+      periodKey: string;
+      milkType: string;
+    }
+  | {
+      kind: 'all';
+      format: 'pdf' | 'csv';
+      periodKey: string;
+    };
 
 interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>;
@@ -107,12 +117,9 @@ export default function App() {
   const [dairyName, setDairyName] = useState<string>('');
   const [dairyDraft, setDairyDraft] = useState<string>('');
   const [dairyDialogOpen, setDairyDialogOpen] = useState(false);
-  const [pendingExport, setPendingExport] = useState<
-    'pdf' | 'csv' | 'pdf-all' | 'csv-all' | null
-  >(null);
-  const [selectedMonth, setSelectedMonth] = useState<string>(() =>
-    toMonthKey(new Date())
-  );
+  const [saveDataOpen, setSaveDataOpen] = useState(false);
+  const [pendingExport, setPendingExport] =
+    useState<PendingExportAction | null>(null);
   const [selectedMilkType, setSelectedMilkType] = useState<string>('all');
   const [activePage, setActivePage] = useState<'converter' | 'history'>(
     'converter'
@@ -321,68 +328,66 @@ export default function App() {
     });
   };
 
-  const getFilteredMonthlyEntries = () => {
-    const byMonth = filterEntriesByMonth(history, selectedMonth);
-    if (selectedMilkType === 'all') return byMonth;
-    return byMonth.filter((item) => item.milkLabel === selectedMilkType);
-  };
-
-  const runMonthlyExport = (
-    type: 'pdf' | 'csv' | 'pdf-all' | 'csv-all',
+  const executePendingExport = (
+    action: PendingExportAction,
     nameToUse: string
   ) => {
-    if (type === 'pdf' || type === 'csv') {
-      const monthlyEntries = getFilteredMonthlyEntries();
-      if (monthlyEntries.length === 0) return;
+    const periodEntries =
+      action.periodKey === 'all'
+        ? history
+        : filterEntriesByMonth(history, action.periodKey);
+    if (periodEntries.length === 0) return;
+
+    if (action.kind === 'single') {
+      const targetEntries =
+        action.milkType === 'all'
+          ? periodEntries
+          : periodEntries.filter((item) => item.milkLabel === action.milkType);
+      if (targetEntries.length === 0) return;
 
       const options = {
         dairyName: nameToUse,
-        monthKey: selectedMonth,
-        milkType: selectedMilkType,
+        periodKey: action.periodKey,
+        milkType: action.milkType,
       };
-      if (type === 'pdf') {
-        exportHistoryToPdf(monthlyEntries, options);
+      if (action.format === 'pdf') {
+        exportHistoryToPdf(targetEntries, options);
       } else {
-        const csv = buildCsvContent(monthlyEntries);
         triggerFileDownload(
-          csv,
-          getMonthlyExportFilename(options, 'csv'),
+          buildCsvContent(targetEntries),
+          getExportFilename(options, 'csv'),
           'text/csv;charset=utf-8;'
         );
       }
       return;
     }
 
-    const allMonthEntries = filterEntriesByMonth(history, selectedMonth);
-    if (allMonthEntries.length === 0) return;
-
-    const milkTypes = getAvailableMilkTypes(allMonthEntries);
-    const isPdf = type === 'pdf-all';
-
+    const milkTypes = getAvailableMilkTypes(periodEntries);
+    const isPdf = action.format === 'pdf';
     const tasks: Array<() => void> = [
       () => {
         const overallOptions = {
           dairyName: nameToUse,
-          monthKey: selectedMonth,
+          periodKey: action.periodKey,
           milkType: 'all',
         };
         if (isPdf) {
-          exportHistoryToPdf(allMonthEntries, overallOptions);
+          exportHistoryToPdf(periodEntries, overallOptions);
         } else {
           triggerFileDownload(
-            buildCsvContent(allMonthEntries),
-            getMonthlyExportFilename(overallOptions, 'csv'),
+            buildCsvContent(periodEntries),
+            getExportFilename(overallOptions, 'csv'),
             'text/csv;charset=utf-8;'
           );
         }
       },
       ...milkTypes.map((milkLabel) => () => {
-        const entriesForType = allMonthEntries.filter(
+        const entriesForType = periodEntries.filter(
           (item) => item.milkLabel === milkLabel
         );
         const typeOptions = {
           dairyName: nameToUse,
-          monthKey: selectedMonth,
+          periodKey: action.periodKey,
           milkType: milkLabel,
         };
         if (isPdf) {
@@ -390,7 +395,7 @@ export default function App() {
         } else {
           triggerFileDownload(
             buildCsvContent(entriesForType),
-            getMonthlyExportFilename(typeOptions, 'csv'),
+            getExportFilename(typeOptions, 'csv'),
             'text/csv;charset=utf-8;'
           );
         }
@@ -403,31 +408,20 @@ export default function App() {
 
     setSnackbar({
       open: true,
-      message: `Esportazione avviata: ${tasks.length} file ${isPdf ? 'PDF' : 'CSV'} (complessivo + per tipo).`,
+      message: `Esportazione avviata: ${tasks.length} file ${isPdf ? 'PDF' : 'CSV'}.`,
       severity: 'success',
     });
   };
 
-  const requestExport = (type: 'pdf' | 'csv' | 'pdf-all' | 'csv-all') => {
-    const hasData =
-      type === 'pdf' || type === 'csv'
-        ? getFilteredMonthlyEntries().length > 0
-        : filterEntriesByMonth(history, selectedMonth).length > 0;
-    if (!hasData) return;
-
+  const requestExportAction = (action: PendingExportAction) => {
     if (!dairyName.trim()) {
       setDairyDraft('');
-      setPendingExport(type);
+      setPendingExport(action);
       setDairyDialogOpen(true);
       return;
     }
-    runMonthlyExport(type, dairyName);
+    executePendingExport(action, dairyName);
   };
-
-  const handleExportPdf = () => requestExport('pdf');
-  const handleExportCsv = () => requestExport('csv');
-  const handleExportAllPdfByType = () => requestExport('pdf-all');
-  const handleExportAllCsvByType = () => requestExport('csv-all');
 
   const handleConfirmDairyName = () => {
     const cleaned = dairyDraft.trim();
@@ -435,9 +429,9 @@ export default function App() {
     setDairyName(cleaned);
     setDairyDialogOpen(false);
     if (pendingExport) {
-      const exportType = pendingExport;
+      const action = pendingExport;
       setPendingExport(null);
-      runMonthlyExport(exportType, cleaned);
+      executePendingExport(action, cleaned);
     }
   };
 
@@ -793,16 +787,9 @@ export default function App() {
             <HistoryPage
               history={history}
               isPersisted={isPersisted}
-              dairyName={dairyName}
-              selectedMonth={selectedMonth}
               selectedMilkType={selectedMilkType}
-              onSelectedMonthChange={setSelectedMonth}
               onSelectedMilkTypeChange={setSelectedMilkType}
-              onEditDairyName={() => {
-                setDairyDraft(dairyName);
-                setPendingExport(null);
-                setDairyDialogOpen(true);
-              }}
+              onOpenSaveData={() => setSaveDataOpen(true)}
               onBackToConverter={() => setActivePage('converter')}
               onSelectEntry={(quintals) => {
                 handleQuintalsChange(formatDecimal(quintals, 3));
@@ -812,16 +799,30 @@ export default function App() {
                 setHistory((prev) => prev.filter((h) => h.id !== id))
               }
               onClearHistory={() => setHistory([])}
-              onExportPdf={handleExportPdf}
-              onExportCsv={handleExportCsv}
-              onExportAllPdfByType={handleExportAllPdfByType}
-              onExportAllCsvByType={handleExportAllCsvByType}
-              onExportJson={handleExportJson}
-              onImportJson={handleImportJson}
             />
           )}
         </Container>
       </Box>
+
+      <SaveDataDialog
+        open={saveDataOpen}
+        onClose={() => setSaveDataOpen(false)}
+        history={history}
+        dairyName={dairyName}
+        onEditDairyName={() => {
+          setDairyDraft(dairyName);
+          setPendingExport(null);
+          setDairyDialogOpen(true);
+        }}
+        onExportSingle={(format, periodKey, milkType) =>
+          requestExportAction({ kind: 'single', format, periodKey, milkType })
+        }
+        onExportAllByType={(format, periodKey) =>
+          requestExportAction({ kind: 'all', format, periodKey })
+        }
+        onExportJson={handleExportJson}
+        onImportJson={handleImportJson}
+      />
 
       <InstallDialog
         open={installDialogOpen}

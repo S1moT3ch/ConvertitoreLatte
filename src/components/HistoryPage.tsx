@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react';
+import { useMemo, useState } from 'react';
 import {
   Accordion,
   AccordionDetails,
@@ -27,22 +27,16 @@ import {
 } from '@mui/material';
 import ArrowBackIcon from '@mui/icons-material/ArrowBack';
 import DeleteOutlineIcon from '@mui/icons-material/DeleteOutline';
-import DownloadIcon from '@mui/icons-material/Download';
-import EditIcon from '@mui/icons-material/Edit';
 import ExpandMoreIcon from '@mui/icons-material/ExpandMore';
-import PictureAsPdfIcon from '@mui/icons-material/PictureAsPdf';
-import UploadFileIcon from '@mui/icons-material/UploadFile';
+import SaveAltIcon from '@mui/icons-material/SaveAlt';
 import VerifiedUserIcon from '@mui/icons-material/VerifiedUser';
 import { formatDecimal } from '../milkData';
 import type { HistoryEntry } from '../storage';
 import {
   computeTotals,
   computeTotalsByMilkType,
-  filterEntriesByMonth,
   formatEntryTime,
-  formatMonthLabel,
   getAvailableMilkTypes,
-  getAvailableMonths,
   getEntryDate,
   getMondayOfWeek,
   groupHistoryByWeekAndDay,
@@ -53,45 +47,26 @@ import {
 interface HistoryPageProps {
   history: HistoryEntry[];
   isPersisted: boolean | null;
-  dairyName: string;
-  selectedMonth: string;
   selectedMilkType: string;
-  onSelectedMonthChange: (monthKey: string) => void;
   onSelectedMilkTypeChange: (milkType: string) => void;
-  onEditDairyName: () => void;
+  onOpenSaveData: () => void;
   onBackToConverter: () => void;
   onSelectEntry: (quintals: number) => void;
   onDeleteEntry: (id: string) => void;
   onClearHistory: () => void;
-  onExportPdf: () => void;
-  onExportCsv: () => void;
-  onExportAllPdfByType: () => void;
-  onExportAllCsvByType: () => void;
-  onExportJson: () => void;
-  onImportJson: (event: React.ChangeEvent<HTMLInputElement>) => void;
 }
 
 export function HistoryPage({
   history,
   isPersisted,
-  dairyName,
-  selectedMonth,
   selectedMilkType,
-  onSelectedMonthChange,
   onSelectedMilkTypeChange,
-  onEditDairyName,
+  onOpenSaveData,
   onBackToConverter,
   onSelectEntry,
   onDeleteEntry,
   onClearHistory,
-  onExportPdf,
-  onExportCsv,
-  onExportAllPdfByType,
-  onExportAllCsvByType,
-  onExportJson,
-  onImportJson,
 }: HistoryPageProps) {
-  const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [summaryTab, setSummaryTab] = useState<'today' | 'week' | 'month'>(
     'today'
   );
@@ -105,21 +80,6 @@ export function HistoryPage({
     if (selectedMilkType === 'all') return history;
     return history.filter((item) => item.milkLabel === selectedMilkType);
   }, [history, selectedMilkType]);
-
-  const availableMonths = useMemo(
-    () => getAvailableMonths(filteredHistory),
-    [filteredHistory]
-  );
-
-  const monthEntries = useMemo(
-    () => filterEntriesByMonth(filteredHistory, selectedMonth),
-    [filteredHistory, selectedMonth]
-  );
-
-  const allMonthEntries = useMemo(
-    () => filterEntriesByMonth(history, selectedMonth),
-    [history, selectedMonth]
-  );
 
   const weeklyGroups = useMemo(
     () => groupHistoryByWeekAndDay(filteredHistory),
@@ -163,8 +123,13 @@ export function HistoryPage({
 
   return (
     <Stack spacing={2}>
-      {/* Barra superiore compatta */}
-      <Stack direction="row" alignItems="center" justifyContent="space-between">
+      {/* Barra superiore con Convertitore, stato protezione e pulsante Salva dati */}
+      <Stack
+        direction="row"
+        alignItems="center"
+        justifyContent="space-between"
+        spacing={1}
+      >
         <Button
           startIcon={<ArrowBackIcon />}
           onClick={onBackToConverter}
@@ -174,17 +139,28 @@ export function HistoryPage({
           Convertitore
         </Button>
 
-        {isPersisted && (
-          <Tooltip title="Dati protetti con IndexedDB + Storage Persistente">
-            <Chip
-              size="small"
-              icon={<VerifiedUserIcon fontSize="small" />}
-              label="Protetto"
-              color="success"
-              variant="outlined"
-            />
-          </Tooltip>
-        )}
+        <Stack direction="row" alignItems="center" spacing={1}>
+          {isPersisted && (
+            <Tooltip title="Dati protetti con IndexedDB + Storage Persistente">
+              <Chip
+                size="small"
+                icon={<VerifiedUserIcon fontSize="small" />}
+                label="Protetto"
+                color="success"
+                variant="outlined"
+              />
+            </Tooltip>
+          )}
+          <Button
+            variant="contained"
+            size="small"
+            startIcon={<SaveAltIcon />}
+            onClick={onOpenSaveData}
+            sx={{ whiteSpace: 'nowrap' }}
+          >
+            Salva dati
+          </Button>
+        </Stack>
       </Stack>
 
       {/* Filtro rapido tipo di latte */}
@@ -246,7 +222,10 @@ export function HistoryPage({
           </Stack>
 
           {activeSummary.byType.length > 0 && (
-            <Stack spacing={0.5} sx={{ mt: 1.25, pt: 1.25, borderTop: 1, borderColor: 'divider' }}>
+            <Stack
+              spacing={0.5}
+              sx={{ mt: 1.25, pt: 1.25, borderTop: 1, borderColor: 'divider' }}
+            >
               {activeSummary.byType.map((t) => (
                 <Stack
                   key={t.milkLabel}
@@ -270,143 +249,6 @@ export function HistoryPage({
               ))}
             </Stack>
           )}
-        </CardContent>
-      </Card>
-
-      {/* Esportazione Mensile & Backup (griglia ordinata 2x2) */}
-      <Card elevation={2}>
-        <CardContent sx={{ p: 2, '&:last-child': { pb: 2 } }}>
-          <Stack spacing={1.5}>
-            <Stack
-              direction="row"
-              justifyContent="space-between"
-              alignItems="center"
-              spacing={1}
-            >
-              <Typography variant="subtitle1" fontWeight={700}>
-                Esporta &amp; Backup
-              </Typography>
-              <Chip
-                size="small"
-                icon={<EditIcon fontSize="small" />}
-                label={dairyName || 'Caseificio'}
-                onClick={onEditDairyName}
-                variant="outlined"
-                color={dairyName ? 'primary' : 'default'}
-              />
-            </Stack>
-
-            <FormControl size="small" fullWidth>
-              <InputLabel id="export-month-label">Mese report</InputLabel>
-              <Select
-                labelId="export-month-label"
-                value={selectedMonth}
-                label="Mese report"
-                onChange={(e) => onSelectedMonthChange(e.target.value)}
-              >
-                {availableMonths.map((monthKey) => {
-                  const count = filterEntriesByMonth(
-                    filteredHistory,
-                    monthKey
-                  ).length;
-                  return (
-                    <MenuItem key={monthKey} value={monthKey}>
-                      {formatMonthLabel(monthKey)} ({count})
-                    </MenuItem>
-                  );
-                })}
-              </Select>
-            </FormControl>
-
-            <Box
-              sx={{
-                display: 'grid',
-                gridTemplateColumns: '1fr 1fr',
-                gap: 1,
-              }}
-            >
-              <Button
-                size="small"
-                variant="contained"
-                color="error"
-                startIcon={<PictureAsPdfIcon />}
-                onClick={onExportPdf}
-                disabled={monthEntries.length === 0}
-                fullWidth
-              >
-                PDF
-              </Button>
-              <Button
-                size="small"
-                variant="outlined"
-                startIcon={<DownloadIcon />}
-                onClick={onExportCsv}
-                disabled={monthEntries.length === 0}
-                fullWidth
-              >
-                CSV
-              </Button>
-              <Button
-                size="small"
-                variant="outlined"
-                color="error"
-                startIcon={<PictureAsPdfIcon />}
-                onClick={onExportAllPdfByType}
-                disabled={allMonthEntries.length === 0}
-                fullWidth
-              >
-                PDF per tipo
-              </Button>
-              <Button
-                size="small"
-                variant="outlined"
-                startIcon={<DownloadIcon />}
-                onClick={onExportAllCsvByType}
-                disabled={allMonthEntries.length === 0}
-                fullWidth
-              >
-                CSV per tipo
-              </Button>
-            </Box>
-
-            <Divider />
-
-            <Box
-              sx={{
-                display: 'grid',
-                gridTemplateColumns: '1fr 1fr',
-                gap: 1,
-              }}
-            >
-              <Button
-                size="small"
-                variant="text"
-                startIcon={<DownloadIcon />}
-                onClick={onExportJson}
-                disabled={history.length === 0}
-                fullWidth
-              >
-                Esporta Backup
-              </Button>
-              <Button
-                size="small"
-                variant="text"
-                startIcon={<UploadFileIcon />}
-                onClick={() => fileInputRef.current?.click()}
-                fullWidth
-              >
-                Importa Backup
-              </Button>
-            </Box>
-
-            <input
-              ref={fileInputRef}
-              type="file"
-              accept=".json,application/json"
-              hidden
-              onChange={onImportJson}
-            />
-          </Stack>
         </CardContent>
       </Card>
 
